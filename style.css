@@ -440,11 +440,11 @@
 }
 #hide-helper-quick-picker {
     position: fixed;
-    inset: 50% auto auto 50%;
+    inset: var(--hh-picker-top, 50%) auto auto var(--hh-picker-left, 50%);
     transform: translate(-50%, -50%);
     margin: 0;
-    width: min(300px, calc(100vw - 24px));
-    max-height: 65dvh;
+    width: min(300px, var(--hh-picker-width, calc(100vw - 24px)));
+    max-height: var(--hh-picker-height, 65dvh);
     overflow: auto;
     z-index: 10000;
     box-sizing: border-box;

@@ -1,4 +1,18 @@
-# Visibility fix: 3.9.15
+# Visibility fix: 3.9.16
+
+## 3.9.16 keyboard interruption
+
+- Completed holds now release their gesture state. Pointer cancellation and
+  window blur cancel pending gestures but no longer dismiss an open picker.
+  Hiding the document still closes it, as do explicit close/outside/Escape.
+- Opening blurs the active chat textarea without focusing the numeric field.
+  The picker follows visualViewport dimensions and offsets while the keyboard
+  opens/closes; it does not measure content or save chat during these events.
+- Added a regression sequence covering textarea blur, pointercancel, subsequent
+  pointer movement/click, viewport resize, custom count confirmation, document
+  hiding and listener cleanup. All 32 local tests pass. These are simulated
+  events; the user's exact mobile IME interruption has not been reproduced on
+  a real device. Message visibility logic and theme files remain unchanged.
 
 ## 3.9.15 theme-compatible controls
 

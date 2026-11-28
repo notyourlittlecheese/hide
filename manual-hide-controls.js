@@ -55,6 +55,15 @@ export function mountManualHideControls(anchor, { onHide, getSnapshot }) {
     document.body.append(picker);
     let timer, press, suppressClick = false, snapshot;
     const cancelTimer = () => { clearTimeout(timer); timer = undefined; };
+    const endPress = () => { cancelTimer(); press = undefined; };
+    const viewport = window.visualViewport;
+    const positionPicker = () => {
+        if (picker.hidden || !viewport) return;
+        picker.style.setProperty('--hh-picker-top', `${viewport.offsetTop + viewport.height / 2}px`);
+        picker.style.setProperty('--hh-picker-left', `${viewport.offsetLeft + viewport.width / 2}px`);
+        picker.style.setProperty('--hh-picker-height', `${Math.max(0, viewport.height - 24)}px`);
+        picker.style.setProperty('--hh-picker-width', `${Math.max(0, viewport.width - 24)}px`);
+    };
     const close = () => {
         if (!picker.hidden && picker.hidePopover) picker.hidePopover();
         picker.hidden = true;
@@ -69,7 +78,13 @@ export function mountManualHideControls(anchor, { onHide, getSnapshot }) {
         input.value = '2';
         input.readOnly = true;
         picker.hidden = false;
+        // The completed hold is no longer owned by the QR button's pointer.
+        // Keyboard/theme changes can cancel that pointer after the picker opens.
+        endPress();
+        const active = document.activeElement;
+        if (active?.id === 'send_textarea') active.blur();
         if (picker.showPopover) picker.showPopover();
+        positionPicker();
         button.setAttribute('aria-expanded', 'true');
     };
     const apply = count => {
@@ -97,9 +112,8 @@ export function mountManualHideControls(anchor, { onHide, getSnapshot }) {
             close();
         }
     });
-    const endPress = () => { cancelTimer(); press = undefined; };
     button.addEventListener('pointerup', endPress);
-    button.addEventListener('pointercancel', () => { suppressClick = true; endPress(); close(); });
+    button.addEventListener('pointercancel', () => { suppressClick = true; endPress(); });
     button.addEventListener('lostpointercapture', endPress);
     button.addEventListener('click', event => {
         if (suppressClick && event.detail !== 0) { event.preventDefault(); return; }
@@ -145,15 +159,22 @@ export function mountManualHideControls(anchor, { onHide, getSnapshot }) {
     input.addEventListener('input', () => input.setCustomValidity(''));
     const outside = event => { if (!row.contains(event.target) && !picker.contains(event.target)) close(); };
     const escape = event => { if (event.key === 'Escape') close(); };
-    const blur = () => { suppressClick = true; endPress(); close(); };
+    const blur = () => { suppressClick = true; endPress(); };
+    const visibility = () => { if (document.hidden) { blur(); close(); } };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', visibility);
+    viewport?.addEventListener('resize', positionPicker);
+    viewport?.addEventListener('scroll', positionPicker);
     return () => {
         endPress();
         document.removeEventListener('pointerdown', outside);
         document.removeEventListener('keydown', escape);
         window.removeEventListener('blur', blur);
+        document.removeEventListener('visibilitychange', visibility);
+        viewport?.removeEventListener('resize', positionPicker);
+        viewport?.removeEventListener('scroll', positionPicker);
         close();
         picker.remove();
         detach();

@@ -30,6 +30,10 @@ function setup() {
     row.contains = target => [button, picker, input, row].includes(target);
     picker.contains = target => [picker, input].includes(target);
     const document = new Element(), window = new Element(), calls = [], timers = new Map();
+    const viewport = new Element();
+    Object.assign(viewport, { width: 390, height: 700, offsetTop: 0, offsetLeft: 0 });
+    window.visualViewport = viewport;
+    picker.style = { setProperty(key, value) { this[key] = value; } };
     document.body = { append(element) { element.parentElement = this; } };
     document.createElement = () => row;
     let timerId = 0, snapshot = 'a';
@@ -48,7 +52,7 @@ function setup() {
         else target.attributes['data-' + kind] = '';
         picker.emit('click', { target });
     };
-    return { button, picker, input, document, window, calls, row, destroy, choose,
+    return { button, picker, input, document, window, viewport, calls, row, destroy, choose,
         tick() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); },
         switchChat() { snapshot = 'b'; },
     };
@@ -78,6 +82,34 @@ test('press preserves textarea focus; picker is outside the collapsing QR and cl
     assert.equal(h.picker.hidden, false);
     h.destroy();
     assert.equal(h.picker.removed, true);
+});
+
+test('completed hold survives keyboard blur, pointer cancellation and viewport changes', () => {
+    const h = setup();
+    let blurred = 0;
+    h.document.activeElement = { id: 'send_textarea', blur() { blurred++; h.window.emit('blur'); } };
+    h.button.emit('pointerdown'); h.tick();
+    assert.equal(blurred, 1);
+    assert.equal(h.picker.hidden, false);
+    h.button.emit('pointercancel');
+    h.button.emit('pointermove', { clientX: 100 });
+    h.button.emit('click');
+    h.window.emit('blur');
+    assert.equal(h.picker.hidden, false);
+    assert.equal(h.calls.length, 0);
+    h.input.emit('pointerdown');
+    Object.assign(h.viewport, { height: 300, offsetTop: 20 });
+    h.viewport.emit('resize');
+    assert.equal(h.picker.style['--hh-picker-top'], '170px');
+    assert.equal(h.picker.style['--hh-picker-height'], '276px');
+    assert.equal(h.picker.hidden, false);
+    h.input.value = '5'; h.choose('confirm');
+    assert.equal(h.calls.at(-1).count, 5);
+    h.button.emit('contextmenu');
+    h.document.hidden = true; h.document.emit('visibilitychange');
+    assert.equal(h.picker.hidden, true);
+    h.destroy();
+    assert.equal(h.viewport.listeners.size, 0);
 });
 
 test('drag and pointer cancellation never trigger hide or open picker', () => {
