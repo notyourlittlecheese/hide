@@ -1,4 +1,31 @@
-# Visibility fix: 3.9.16
+# Visibility fix: 3.10.0
+
+## 3.10.0 per-chat side-story mode
+
+- The wand menu now has a side-story switch. Entry requires a selected nonempty
+  chat and enabled, configured automatic hiding; switching during generation or
+  editing is rejected. Exit is available even if automatic hiding was disabled.
+- chatMetadata.hideHelperSideStory stores a versioned session ID. Existing
+  messages receive a top-level original-session marker and their prior hidden
+  boolean, outside swipe extra. Eligible mainline messages become auto-hidden,
+  but explicit manual-show overrides remain visible. Recent-N selection skips
+  session originals and never fills a short side-story window with mainline.
+- New side-story messages use the normal recent-N/QR workflow. Exit marks them
+  with hideHelperSideStoryExcluded, hides any remaining non-manual-show replies,
+  removes the temporary original markers and reapplies the current effective N
+  to mainline. This exclusion is not a manufactured manual-hide flag. Explicit
+  manual shows remain exceptions and do not displace mainline slots.
+- Session metadata and message markers are saved with the chat. Deleting an
+  earlier floor does not shift the boundary; reloading or changing chats does
+  not use a global side-story flag. Explicit unhide-all also clears this state.
+- 36 local tests pass, including N=1/4/10, twenty QR-hidden side-story messages,
+  exit cleanup, pinned exceptions, request-copy isolation, reload, deletion,
+  chat switching, repeated sessions, disabled-auto exit and unhide-all reset.
+  Native metadata persistence and the new wand entry still need live/mobile
+  validation. No API generation or browser screenshot verification was done.
+- This mode excludes chat messages only, not world info, character prompts or
+  other extensions' memory injection. It does not snapshot/restore message text:
+  edits or regeneration of an existing mainline floor are not undone on exit.
 
 ## 3.9.16 keyboard interruption
 

@@ -12,7 +12,7 @@ const messages = count => Array.from({ length: count }, (_, i) => ({
 }));
 
 function harness(count = 100, limit = 4) {
-    const state = { chat: messages(count), chatId: 'a', entity: 'character-a' };
+    const state = { chat: messages(count), chatId: 'a', entity: 'character-a', chatMetadata: {}, saveMetadata: async () => {} };
     const settings = { enabled: true, useGlobalSettings: true,
         globalHideSettings: { hideLastN: limit, userConfigured: true, lastProcessedLength: count },
         settings_by_entity: {} };
@@ -26,7 +26,7 @@ function harness(count = 100, limit = 4) {
     };
     let nextTimer = 0;
     const counters = { saves: 0, settings: 0, domWrites: 0 };
-    const document = {};
+    const document = { getElementById: () => null };
     const $ = selector => {
         if (selector === document) return {
             off() { return this; },
@@ -57,6 +57,7 @@ function harness(count = 100, limit = 4) {
         return '';
     } };
     const sandbox = {
+        crypto: require('node:crypto').webcrypto, is_send_press: false,
         toastr: { warning() {}, success() {}, error() {} },
         performance, document, $, stringToRange, SlashCommandParser: { commands }, eventSource, event_types,
         Logger: { debug() {}, warn() {}, error() {} },
@@ -81,6 +82,7 @@ function harness(count = 100, limit = 4) {
     load('const runFullHideCheckDebounced', 'function updateVisibleFloorDisplay');
     load('const HIDE_HELPER_AUTO_FLAG', '// 检查是否应该执行隐藏/取消隐藏操作');
     load('function shouldProcessHiding()', '// 全部取消隐藏功能');
+    load('async function unhideAllMessages', '// ==================== 聊天统计');
     load('    eventSource.on(event_types.CHAT_CHANGED, (data)', "    const chatElement = document.getElementById('chat');");
     load('globalThis.HideHelper_interceptGeneration =');
     return { sandbox, state, settings, counters, timers, dom, commands, eventSource,
@@ -94,6 +96,83 @@ function harness(count = 100, limit = 4) {
         add: () => { const msg = messages(state.chat.length + 1).at(-1); state.chat.push(msg); return msg; },
     };
 }
+
+test('side story isolates mainline, preserves explicit overrides and restores effective N', async () => {
+    for (const n of [1, 4, 10]) {
+        const h = harness(30, n);
+        await h.run();
+        h.click(0, false); h.click(29, true); await h.run();
+        await h.sandbox.toggleSideStoryMode();
+        assert.deepEqual(h.visible(), [1]);
+        for (let pair = 0; pair < 10; pair++) {
+            h.add(); await h.eventSource.emit('MESSAGE_SENT');
+            h.add(); await h.eventSource.emit('MESSAGE_RECEIVED'); await h.flush();
+            await h.sandbox.hideRecentMessages();
+            assert.deepEqual(h.visible(), [1]);
+        }
+        h.add(); h.add(); await h.run();
+        h.click(50, false); await h.run();
+        const beforeRequest = clone(h.state.chat);
+        const request = h.state.chat.slice();
+        h.sandbox.HideHelper_interceptGeneration(request);
+        assert.ok(request.every(msg => msg.floor === 1 || msg.floor > 30));
+        assert.deepEqual(clone(h.state.chat), beforeRequest);
+        await h.sandbox.toggleSideStoryMode();
+        assert.deepEqual(h.visible(), [1, ...Array.from({ length: n }, (_, i) => 30 - n + i), 51]);
+        assert.equal(h.state.chatMetadata.hideHelperSideStory, undefined);
+        assert.ok(h.state.chat.slice(30).every(msg => msg.is_system || msg.floor === 51));
+        assert.equal(h.state.chat[29].extra[HIDE], true);
+        assert.equal(h.state.chat[51].extra[HIDE], undefined);
+        const saves = h.counters.saves;
+        await h.run(); assert.equal(h.counters.saves, saves);
+    }
+});
+
+test('side story state survives reload, deleted mainline, extra replacement and chat switching', async () => {
+    const h = harness(12);
+    await h.run(); await h.sandbox.toggleSideStoryMode();
+    assert.deepEqual(h.visible(), []);
+    h.add(); h.add(); await h.run();
+    h.state.chat.splice(2, 1);
+    const stored = { chat: clone(h.state.chat), metadata: clone(h.state.chatMetadata) };
+    h.state.chat = messages(8); h.state.chatMetadata = {}; h.state.chatId = 'b';
+    await h.eventSource.emit('CHAT_CHANGED'); await h.flush();
+    assert.deepEqual(h.visible(), [5, 6, 7, 8]);
+    h.state.chat = stored.chat; h.state.chatMetadata = stored.metadata; h.state.chatId = 'a';
+    h.state.chat.at(-1).extra = {};
+    await h.eventSource.emit('CHAT_CHANGED'); await h.flush();
+    assert.deepEqual(h.visible(), [13, 14]);
+    await h.sandbox.toggleSideStoryMode();
+    assert.deepEqual(h.visible(), [9, 10, 11, 12]);
+    await h.sandbox.toggleSideStoryMode();
+    assert.deepEqual(h.visible(), []);
+    await h.sandbox.toggleSideStoryMode();
+    assert.deepEqual(h.visible(), [9, 10, 11, 12]);
+});
+
+test('side story guards generation and can exit after auto hiding is disabled', async () => {
+    const h = harness(10);
+    h.sandbox.is_send_press = true;
+    await h.sandbox.toggleSideStoryMode();
+    assert.equal(h.state.chatMetadata.hideHelperSideStory, undefined);
+    h.sandbox.is_send_press = false;
+    await h.run(); await h.sandbox.toggleSideStoryMode();
+    h.add(); await h.run();
+    h.settings.enabled = false;
+    await h.sandbox.toggleSideStoryMode();
+    assert.deepEqual(h.visible(), [7, 8, 9, 10]);
+    assert.equal(h.state.chat.at(-1).is_system, true);
+});
+
+test('explicit unhide-all resets side story bookkeeping as well as visibility', async () => {
+    const h = harness(10);
+    await h.run(); await h.sandbox.toggleSideStoryMode();
+    h.add(); await h.run();
+    await h.sandbox.unhideAllMessages();
+    assert.equal(h.state.chatMetadata.hideHelperSideStory, undefined);
+    assert.equal(h.visible().length, 11);
+    assert.ok(h.state.chat.every(msg => !msg.hideHelperSideStoryOriginal && !msg.hideHelperSideStoryExcluded));
+});
 
 test('A: N=1/4/10/17/150; repeated checks are idempotent', async () => {
     for (const n of [1, 4, 10, 17, 150]) {

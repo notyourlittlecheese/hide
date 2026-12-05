@@ -638,6 +638,7 @@ function createInputWandButton() {
     // 移除旧按钮，以防重复
     $('#hide-helper-wand-button').remove();
     $('#hide-helper-manual-button').remove();
+    $('#hide-helper-story-button').remove();
     const buttonHtml = `
         <div id="hide-helper-wand-button" title="打开隐藏助手设置">
             <i class="fa-solid fa-ghost"></i>
@@ -645,6 +646,9 @@ function createInputWandButton() {
         </div>`;
     Logger.debug('追加按钮到 #data_bank_wand_container');
     $('#data_bank_wand_container').append(buttonHtml);
+    $('#data_bank_wand_container').append(`<button id="hide-helper-story-button" type="button" class="menu_button" role="switch" aria-checked="false"><i class="fa-solid fa-masks-theater" aria-hidden="true"></i><span>番外模式</span></button>`);
+    $('#hide-helper-story-button').on('click', () => toggleSideStoryMode());
+    updateSideStoryButton();
     destroyManualHideControls?.();
     const sendForm = document.getElementById('send_form');
     if (sendForm) destroyManualHideControls = mountManualHideControls(sendForm, {
@@ -1214,6 +1218,80 @@ function writeHelperVisibility(msg, hidden) {
     if (msg.is_system !== hidden) msg.is_system = hidden;
 }
 
+function getSideStorySession() {
+    const state = getContextOptimized()?.chatMetadata?.hideHelperSideStory;
+    return state?.version === 1 && typeof state.id === 'string' ? state : null;
+}
+
+function isSideStoryExcluded(msg) {
+    const session = getSideStorySession();
+    return msg?.hideHelperSideStoryExcluded === true
+        || (session && msg?.hideHelperSideStoryOriginal?.session === session.id);
+}
+
+function updateSideStoryButton() {
+    const active = !!getSideStorySession();
+    const button = document.getElementById('hide-helper-story-button');
+    if (!button) return;
+    button.setAttribute('aria-checked', String(active));
+    button.querySelector('span').textContent = active ? '退出番外模式' : '开启番外模式';
+}
+
+let sideStoryBusy = false;
+async function toggleSideStoryMode() {
+    if (sideStoryBusy) return;
+    const context = getContextOptimized();
+    if (!context?.chatId || !context.chatMetadata || !context.chat?.length) {
+        toastr.warning('请先打开有消息的对话');
+        return;
+    }
+    if (is_send_press || context.streamingProcessor?.isFinished === false || isMessageEditActive()) {
+        toastr.warning('请等生成或编辑结束后切换番外模式');
+        return;
+    }
+    const session = getSideStorySession();
+    if (!session && !shouldProcessHiding()) {
+        toastr.warning('请先开启自动隐藏并设置保留楼层数');
+        return;
+    }
+    sideStoryBusy = true;
+    try {
+        const chat = context.chat;
+        if (!session) {
+            syncManualVisibilityOverrides(chat);
+            const id = crypto.randomUUID();
+            for (const msg of chat) {
+                if (msg) msg.hideHelperSideStoryOriginal = { session: id, hidden: msg.is_system === true };
+            }
+            context.chatMetadata.hideHelperSideStory = { version: 1, id };
+        } else {
+            for (const msg of chat) {
+                if (!msg) continue;
+                if (msg.hideHelperSideStoryOriginal?.session === session.id) {
+                    const wasHidden = msg.hideHelperSideStoryOriginal.hidden;
+                    delete msg.hideHelperSideStoryOriginal;
+                    if (!wasHidden && isHideHelperAutoHidden(msg)) clearAutoHidden(msg);
+                } else {
+                    msg.hideHelperSideStoryExcluded = true;
+                    if (!isManuallyShown(msg) && msg.is_system !== true) markAutoHidden(msg);
+                }
+            }
+            delete context.chatMetadata.hideHelperSideStory;
+        }
+        await runFullHideCheck();
+        syncVisibilityDom(chat);
+        updateSideStoryButton();
+        saveChatDebounced();
+        await context.saveMetadata();
+        toastr.success(session ? '已退出番外模式，恢复主线' : '已开启番外模式');
+    } catch (error) {
+        Logger.error('切换番外模式失败', error);
+        toastr.error('番外模式保存失败，请检查日志后重试');
+    } finally {
+        sideStoryBusy = false;
+    }
+}
+
 function getKeepVisibleIndices(chat, limit) {
     const kept = new Set();
     for (let i = 0; i < chat.length; i++) {
@@ -1222,7 +1300,7 @@ function getKeepVisibleIndices(chat, limit) {
     let recentCount = 0;
     for (let i = chat.length - 1; i >= 0 && recentCount < limit; i--) {
         const msg = chat[i];
-        if (!msg || isManuallyHidden(msg)) continue;
+        if (!msg || isManuallyHidden(msg) || isSideStoryExcluded(msg)) continue;
         if (msg.is_system === true && !isHideHelperAutoHidden(msg) && !isManuallyShown(msg)) continue;
         kept.add(i);
         recentCount++;
@@ -1654,6 +1732,8 @@ async function unhideAllMessages(isFromInputZero = false) {
 
     const startTime = performance.now();
     const context = getContextOptimized();
+    const hadSideStory = !!getSideStorySession()
+        || context?.chat?.some(msg => msg?.hideHelperSideStoryOriginal || msg?.hideHelperSideStoryExcluded);
 
     Logger.debug(`【取消所有隐藏】触发方式: ${isFromInputZero ? '输入值设为0' : '点击取消隐藏按钮'}`);
 
@@ -1666,6 +1746,8 @@ async function unhideAllMessages(isFromInputZero = false) {
         Logger.debug(`【取消所有隐藏】   - 已隐藏消息数: ${unhiddenCount}`);
 
         chat.forEach(msg => {
+            delete msg.hideHelperSideStoryOriginal;
+            delete msg.hideHelperSideStoryExcluded;
             setVisibilityState(msg, 'none');
             if (msg.is_system) {
                 writeHelperVisibility(msg, false);
@@ -1692,6 +1774,12 @@ async function unhideAllMessages(isFromInputZero = false) {
     // 将设置设为空/禁用状态
     Logger.debug(`【取消所有隐藏】💾 将隐藏设置重置为 null (禁用自动隐藏)`);
     saveCurrentHideSettings(null);
+    if (hadSideStory) {
+        if (context.chatMetadata) delete context.chatMetadata.hideHelperSideStory;
+        updateSideStoryButton();
+        saveChatDebounced();
+        await context.saveMetadata();
+    }
 
     if (isFromInputZero) {
         Logger.debug(`【取消所有隐藏】✨ 隐藏值已设置为0，已取消当前所有隐藏楼层`);
@@ -2802,6 +2890,7 @@ function setupEventListeners() {
     // --- 核心事件监听 (协同工作) ---
 
     eventSource.on(event_types.CHAT_CHANGED, (data) => {
+        updateSideStoryButton();
         Logger.debug('');
         Logger.debug('📢【事件】CHAT_CHANGED - 聊天已切换');
         cachedContext = null; // 清理缓存
