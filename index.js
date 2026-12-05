@@ -646,8 +646,14 @@ function createInputWandButton() {
         </div>`;
     Logger.debug('追加按钮到 #data_bank_wand_container');
     $('#data_bank_wand_container').append(buttonHtml);
-    $('#data_bank_wand_container').append(`<button id="hide-helper-story-button" type="button" class="menu_button" role="switch" aria-checked="false"><i class="fa-solid fa-masks-theater" aria-hidden="true"></i><span>番外模式</span></button>`);
+    $('#data_bank_wand_container').append(`<div id="hide-helper-story-button" role="switch" tabindex="0" aria-checked="false"><i class="fa-solid fa-masks-theater" aria-hidden="true"></i><span>番外模式</span></div>`);
     $('#hide-helper-story-button').on('click', () => toggleSideStoryMode());
+    $('#hide-helper-story-button').on('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            if (!event.repeat) toggleSideStoryMode();
+        }
+    });
     updateSideStoryButton();
     destroyManualHideControls?.();
     const sendForm = document.getElementById('send_form');
